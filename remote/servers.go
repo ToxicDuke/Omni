@@ -160,6 +160,29 @@ func (c *client) GetBackupRemoteUploadURLs(ctx context.Context, backup string, s
 	return data, nil
 }
 
+func (c *client) PlanBackupChunks(ctx context.Context, backup string, chunks []BackupChunk) (BackupChunkPlanResponse, error) {
+	var data BackupChunkPlanResponse
+	res, err := c.Post(ctx, fmt.Sprintf("/backups/%s/chunks/plan", backup), d{"chunks": chunks})
+	if err != nil { return data, err }
+	defer res.Body.Close()
+	return data, res.BindJSON(&data)
+}
+
+func (c *client) CommitBackupChunks(ctx context.Context, backup string, manifest BackupManifest) error {
+	res, err := c.Post(ctx, fmt.Sprintf("/backups/%s/chunks/commit", backup), d{"manifest": manifest})
+	if err != nil { return err }
+	defer res.Body.Close()
+	return nil
+}
+
+func (c *client) GetBackupManifest(ctx context.Context, backup string) (BackupManifestResponse, error) {
+	var data BackupManifestResponse
+	res, err := c.Get(ctx, fmt.Sprintf("/backups/%s/manifest", backup), nil)
+	if err != nil { return data, err }
+	defer res.Body.Close()
+	return data, res.BindJSON(&data)
+}
+
 func (c *client) SetBackupStatus(ctx context.Context, backup string, data BackupRequest) error {
 	return c.postEvent(ctx, "backup-status", fmt.Sprintf("/backups/%s", backup), data)
 }
@@ -204,7 +227,7 @@ func (c *client) cacheServers(ctx context.Context, servers []RawServerData) {
 	uuids := make([]string, 0, len(servers))
 	for _, server := range servers {
 		uuids = append(uuids, server.Uuid)
-		configuration := ServerConfigurationResponse{Settings: server.Settings}
+		configuration := ServerConfigurationResponse{Settings: server.Settings, Features: server.Features}
 		if err := json.Unmarshal(server.ProcessConfiguration, &configuration.ProcessConfiguration); err != nil {
 			continue
 		}

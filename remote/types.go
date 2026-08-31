@@ -50,6 +50,14 @@ type Pagination struct {
 type ServerConfigurationResponse struct {
 	Settings             json.RawMessage       `json:"settings"`
 	ProcessConfiguration *ProcessConfiguration `json:"process_configuration"`
+	Features             ServerFeatures        `json:"features"`
+}
+
+// ServerFeatures contains opt-in protocol capabilities advertised by Panel.
+// Missing fields decode to false so newer Omni versions retain compatibility
+// with older Panels.
+type ServerFeatures struct {
+	BackupFormatV2 bool `json:"backup_format_v2"`
 }
 
 // InstallationScript defines installation script information for a server
@@ -66,6 +74,7 @@ type RawServerData struct {
 	Uuid                 string          `json:"uuid"`
 	Settings             json.RawMessage `json:"settings"`
 	ProcessConfiguration json.RawMessage `json:"process_configuration"`
+	Features             ServerFeatures  `json:"features"`
 }
 
 type SftpAuthRequestType string
@@ -156,6 +165,45 @@ type BackupRemoteUploadResponse struct {
 	Parts    []string `json:"parts"`
 	PartSize int64    `json:"part_size"`
 }
+
+// BackupChunk is the content-addressed description exchanged with Panel v2.
+type BackupChunk struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// BackupChunkUpload supplies a presigned URL only for a missing chunk.
+type BackupChunkUpload struct {
+	SHA256 string `json:"sha256"`
+	URL    string `json:"url"`
+}
+
+type BackupChunkPlanResponse struct {
+	Format   string              `json:"format"`
+	Existing []string            `json:"existing"`
+	Uploads  []BackupChunkUpload `json:"uploads"`
+}
+
+// BackupManifest mirrors the v2 immutable manifest accepted by Panel.
+type BackupManifest struct {
+	Version int                  `json:"version"`
+	Files   []BackupManifestFile `json:"files"`
+}
+
+type BackupManifestFile struct {
+	Path     string        `json:"path"`
+	Type     string        `json:"type"`
+	Mode     uint32        `json:"mode"`
+	Size     int64         `json:"size"`
+	ModTime  string        `json:"mtime"`
+	UID      int           `json:"uid,omitempty"`
+	GID      int           `json:"gid,omitempty"`
+	Linkname string        `json:"linkname,omitempty"`
+	Chunks   []BackupChunk `json:"chunks,omitempty"`
+}
+
+type BackupManifestDownloadChunk struct { SHA256 string `json:"sha256"`; Size int64 `json:"size"`; URL string `json:"url"` }
+type BackupManifestResponse struct { Format string `json:"format"`; Manifest BackupManifest `json:"manifest"`; Chunks []BackupManifestDownloadChunk `json:"chunks"` }
 
 type BackupPart struct {
 	ETag       string `json:"etag"`

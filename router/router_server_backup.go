@@ -58,7 +58,7 @@ func postServerBackup(c *gin.Context) {
 	case backup.LocalBackupAdapter:
 		adapter = backup.NewLocal(client, backupUuid, data.Ignore)
 	case backup.S3BackupAdapter:
-		adapter = backup.NewS3(client, backupUuid, data.Ignore)
+		adapter = backup.NewS3(client, backupUuid, data.Ignore, s.Config().BackupFormatV2)
 	default:
 		middleware.CaptureAndAbort(c, errors.New("router/backups: provided adapter is not valid: "+string(data.Adapter)))
 		return
@@ -95,7 +95,7 @@ func postServerRestoreBackup(c *gin.Context) {
 	logger := middleware.ExtractLogger(c)
 
 	var data struct {
-		Adapter           backup.AdapterType `binding:"required,oneof=wings s3" json:"adapter"`
+		Adapter           backup.AdapterType `binding:"required,oneof=wings s3 v2" json:"adapter"`
 		TruncateDirectory bool               `json:"truncate_directory"`
 		// A UUID is always required for this endpoint, however the download URL
 		// is only present when the given adapter type is s3.
@@ -156,6 +156,24 @@ func postServerRestoreBackup(c *gin.Context) {
 			logger.Info("completed server restoration from local backup")
 			s.SetRestoring(false)
 		}(s, b, logger)
+		hasError = false
+		c.Status(http.StatusAccepted)
+		return
+	}
+
+	if data.Adapter == backup.V2BackupAdapter {
+		go func(s *server.Server, uuid string, logger *log.Entry) {
+			logger.Info("starting restoration process for v2 backup")
+			manifest, err := client.GetBackupManifest(s.Context(), uuid)
+			if err == nil {
+				archive := backup.AssembleV2Archive(s.Context(), manifest)
+				err = s.RestoreBackup(backup.NewS3(client, uuid, ""), archive)
+				_ = archive.Close()
+			}
+			if err != nil { logger.WithField("error", errors.WithStack(err)).Error("failed to restore v2 backup to server") }
+			s.Events().Publish(server.BackupRestoreCompletedEvent, "")
+			s.SetRestoring(false)
+		}(s, backupUuid, logger)
 		hasError = false
 		c.Status(http.StatusAccepted)
 		return

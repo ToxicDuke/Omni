@@ -23,6 +23,9 @@ import (
 
 type Client interface {
 	GetBackupRemoteUploadURLs(ctx context.Context, backup string, size int64) (BackupRemoteUploadResponse, error)
+	PlanBackupChunks(ctx context.Context, backup string, chunks []BackupChunk) (BackupChunkPlanResponse, error)
+	CommitBackupChunks(ctx context.Context, backup string, manifest BackupManifest) error
+	GetBackupManifest(ctx context.Context, backup string) (BackupManifestResponse, error)
 	GetInstallationScript(ctx context.Context, uuid string) (InstallationScript, error)
 	GetServerConfiguration(ctx context.Context, uuid string) (ServerConfigurationResponse, error)
 	GetServers(context context.Context, perPage int) ([]RawServerData, error)

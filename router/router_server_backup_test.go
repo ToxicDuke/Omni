@@ -34,6 +34,18 @@ func (c backupTestRemoteClient) GetBackupRemoteUploadURLs(context.Context, strin
 	return remote.BackupRemoteUploadResponse{}, nil
 }
 
+func (c backupTestRemoteClient) PlanBackupChunks(context.Context, string, []remote.BackupChunk) (remote.BackupChunkPlanResponse, error) {
+	return remote.BackupChunkPlanResponse{}, nil
+}
+
+func (c backupTestRemoteClient) CommitBackupChunks(context.Context, string, remote.BackupManifest) error {
+	return nil
+}
+
+func (c backupTestRemoteClient) GetBackupManifest(context.Context, string) (remote.BackupManifestResponse, error) {
+	return remote.BackupManifestResponse{}, nil
+}
+
 func (c backupTestRemoteClient) GetInstallationScript(context.Context, string) (remote.InstallationScript, error) {
 	return remote.InstallationScript{}, nil
 }

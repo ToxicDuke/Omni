@@ -233,6 +233,10 @@ func (s *Server) SyncWithConfiguration(cfg remote.ServerConfigurationResponse) e
 	if err := json.Unmarshal(cfg.Settings, &c); err != nil {
 		return errors.WithStackIf(err)
 	}
+	// Features live beside settings so an older Panel can omit them without
+	// affecting the server configuration. The zero value deliberately keeps
+	// the established v1 multipart flow.
+	c.BackupFormatV2 = cfg.Features.BackupFormatV2
 
 	s.cfg.mu.Lock()
 	defer s.cfg.mu.Unlock()

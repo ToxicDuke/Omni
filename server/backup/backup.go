@@ -32,6 +32,7 @@ type AdapterType string
 const (
 	LocalBackupAdapter AdapterType = "wings"
 	S3BackupAdapter    AdapterType = "s3"
+	V2BackupAdapter    AdapterType = "v2"
 )
 
 // RestoreCallback is a generic restoration callback that exists for both local

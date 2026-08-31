@@ -2,7 +2,10 @@ package backup
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,18 +27,21 @@ import (
 
 type S3Backup struct {
 	Backup
+	useV2 bool
 }
 
 var _ BackupInterface = (*S3Backup)(nil)
 
-func NewS3(client remote.Client, uuid string, ignore string) *S3Backup {
+func NewS3(client remote.Client, uuid string, ignore string, useV2 ...bool) *S3Backup {
+	v2 := len(useV2) > 0 && useV2[0]
 	return &S3Backup{
-		Backup{
+		Backup: Backup{
 			client:  client,
 			Uuid:    uuid,
 			Ignore:  ignore,
 			adapter: S3BackupAdapter,
 		},
+		useV2: v2,
 	}
 }
 
@@ -58,6 +64,17 @@ func (s *S3Backup) WithLogContext(c map[string]interface{}) {
 func (s *S3Backup) Generate(ctx context.Context, fsys *filesystem.Filesystem, ignore string) (*ArchiveDetails, error) {
 	if err := s.validateIdentifier(); err != nil {
 		return nil, err
+	}
+	if s.useV2 {
+		s.log().Info("backup stage v2: creating content-addressed remote backup")
+		manifest, err := GenerateV2RemoteBackup(ctx, s.client, s.Uuid, fsys, ignore)
+		if err == nil {
+			s.log().Info("backup stage v2: manifest committed successfully")
+			return v2ArchiveDetails(manifest), nil
+		}
+
+		s.log().WithError(err).Warn("backup stage v2: upload failed; starting local fallback")
+		return s.generateLocalFallback(ctx, fsys, ignore)
 	}
 
 	a := &filesystem.Archive{
@@ -99,6 +116,37 @@ func (s *S3Backup) Generate(ctx context.Context, fsys *filesystem.Filesystem, ig
 	}
 	ad.Adapter = S3BackupAdapter
 	return ad, nil
+}
+
+// generateLocalFallback creates a conventional archive only after v2 failed.
+// This preserves a restorable node-local copy without paying archive creation
+// cost on the normal v2 path.
+func (s *S3Backup) generateLocalFallback(ctx context.Context, fsys *filesystem.Filesystem, ignore string) (*ArchiveDetails, error) {
+	a := &filesystem.Archive{Filesystem: fsys, Ignore: ignore}
+	if err := a.Create(ctx, s.Path()); err != nil {
+		return nil, err
+	}
+	ad, err := s.Details(ctx, nil)
+	if err != nil {
+		return nil, errors.WrapIf(err, "backup: failed to get archive details for local fallback")
+	}
+	ad.Adapter, ad.RetainedLocally = LocalBackupAdapter, true
+	s.log().WithField("path", s.Path()).Info("backup stage fallback: archive retained locally and ready to report as wings backup")
+	return ad, nil
+}
+
+// v2ArchiveDetails gives Panel a stable checksum for the manifest and the
+// logical (uncompressed) backup size. No tar.gz exists on the successful path.
+func v2ArchiveDetails(manifest V2Manifest) *ArchiveDetails {
+	payload, _ := json.Marshal(manifest)
+	digest := sha256.Sum256(payload)
+	var size int64
+	for _, file := range manifest.Files {
+		for _, chunk := range file.Chunks {
+			size += chunk.Size
+		}
+	}
+	return &ArchiveDetails{Adapter: S3BackupAdapter, Checksum: hex.EncodeToString(digest[:]), ChecksumType: "sha256", Size: size}
 }
 
 // Restore will read from the provided reader assuming that it is a gzipped
@@ -209,17 +257,21 @@ func newS3FileUploader(path string, logger *log.Entry) *s3FileUploader {
 		// a 5GB file. This assumes at worst a 10Mbps connection for uploading. While technically
 		// you could go slower we're targeting mostly hosted servers that should have 100Mbps
 		// connections anyways.
-		client: &http.Client{
-			Timeout: time.Hour * 2,
-			// Garage uploads over this endpoint stall under HTTP/2. Keep multipart
-			// transfers on HTTP/1.1, which also gives each concurrent part its own
-			// TCP connection instead of multiplexing them onto one stalled stream.
-			Transport: &http.Transport{
-				ForceAttemptHTTP2: false,
-				TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
-			},
-		},
+		client: newS3HTTPClient(time.Hour * 2),
 		logger: logger,
+	}
+}
+
+// newS3HTTPClient keeps every Garage data transfer on HTTP/1.1. The endpoint
+// has a measured HTTP/2 upload stall, so v2 chunk uploads must use the same
+// transport as v1 multipart uploads.
+func newS3HTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			ForceAttemptHTTP2: false,
+			TLSNextProto:     map[string]func(string, *tls.Conn) http.RoundTripper{},
+		},
 	}
 }
 

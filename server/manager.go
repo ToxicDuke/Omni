@@ -256,6 +256,7 @@ func (m *Manager) init(ctx context.Context) error {
 			// messaging in the output.
 			d := remote.ServerConfigurationResponse{
 				Settings: data.Settings,
+				Features: data.Features,
 			}
 			log.WithField("server", data.Uuid).Info("creating new server object from API response")
 			if err := json.Unmarshal(data.ProcessConfiguration, &d.ProcessConfiguration); err != nil {

@@ -22,8 +22,47 @@ type unavailableS3Client struct{}
 func (unavailableS3Client) GetBackupRemoteUploadURLs(context.Context, string, int64) (remote.BackupRemoteUploadResponse, error) {
 	return remote.BackupRemoteUploadResponse{}, errors.New("Garage is unavailable")
 }
+func (unavailableS3Client) PlanBackupChunks(context.Context, string, []remote.BackupChunk) (remote.BackupChunkPlanResponse, error) {
+	return remote.BackupChunkPlanResponse{}, errors.New("Garage is unavailable")
+}
+func (unavailableS3Client) CommitBackupChunks(context.Context, string, remote.BackupManifest) error {
+	return errors.New("Garage is unavailable")
+}
+func (unavailableS3Client) GetBackupManifest(context.Context, string) (remote.BackupManifestResponse, error) {
+	return remote.BackupManifestResponse{}, errors.New("Garage is unavailable")
+}
 func (unavailableS3Client) GetInstallationScript(context.Context, string) (remote.InstallationScript, error) {
 	return remote.InstallationScript{}, nil
+}
+
+func TestS3GenerateV2RetainsArchiveAndFallsBackToLocalWhenPlanFails(t *testing.T) {
+	root := t.TempDir()
+	backupDir := filepath.Join(root, "backups")
+	serverDir := filepath.Join(root, "server")
+	for _, dir := range []string{backupDir, serverDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(serverDir, "file.txt"), []byte("server data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config.Set(&config.Configuration{AuthenticationToken: "test-token", System: config.SystemConfiguration{BackupDirectory: backupDir}})
+	fsys, err := filesystem.New(serverDir, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := NewS3(unavailableS3Client{}, "11111111-1111-1111-1111-111111111111", "", true)
+	details, err := b.Generate(context.Background(), fsys, "")
+	if err != nil {
+		t.Fatalf("expected v2 local fallback, got %v", err)
+	}
+	if details.Adapter != LocalBackupAdapter || !details.RetainedLocally {
+		t.Fatalf("expected retained local fallback, got adapter=%q retained=%t", details.Adapter, details.RetainedLocally)
+	}
+	if _, err := os.Stat(b.Path()); err != nil {
+		t.Fatalf("expected fallback archive to be retained at %q: %v", b.Path(), err)
+	}
 }
 func (unavailableS3Client) GetServerConfiguration(context.Context, string) (remote.ServerConfigurationResponse, error) {
 	return remote.ServerConfigurationResponse{}, nil
