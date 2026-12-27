@@ -16,7 +16,8 @@ RUN CGO_ENABLED=0 go build \
 RUN echo "ID=\"distroless\"" > /etc/os-release
 
 # Stage 2 (Final)
-FROM gcr.io/distroless/static:latest
+FROM alpine:3.22
+RUN apk add --no-cache 7zip
 COPY --from=builder /etc/os-release /etc/os-release
 COPY --from=builder /etc/mime.types /etc/mime.types
 

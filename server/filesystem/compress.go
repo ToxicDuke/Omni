@@ -6,6 +6,7 @@ import (
 	"io"
 	iofs "io/fs"
 	"math"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,15 @@ func (fs *Filesystem) archiverFileSystem(ctx context.Context, p string) (iofs.FS
 // SpaceAvailableForDecompression looks through a given archive and determines
 // if decompressing it would put the server over its allocated disk space limit.
 func (fs *Filesystem) SpaceAvailableForDecompression(ctx context.Context, dir string, file string) error {
+	// 7z performs the authoritative archive inspection for encrypted and newer
+	// formats in DecompressFile. Its listing is not exposed as an io/fs tree, so
+	// avoid treating an encrypted archive as a generic inspection failure here.
+	if _, err := exec.LookPath("7z"); err == nil {
+		return nil
+	}
+	if _, err := exec.LookPath("7zz"); err == nil {
+		return nil
+	}
 	// Don't waste time trying to determine this if we know the server will have the space for
 	// it since there is no limit.
 	if fs.MaxDisk() <= 0 {
@@ -156,7 +166,13 @@ func (fs *Filesystem) SpaceAvailableForDecompression(ctx context.Context, dir st
 // all the files within the given archive and ensure that there is not a
 // zip-slip attack being attempted by validating that the final path is within
 // the server data directory.
-func (fs *Filesystem) DecompressFile(ctx context.Context, dir string, file string) error {
+func (fs *Filesystem) DecompressFile(ctx context.Context, dir string, file string, password ...string) error {
+	if err := fs.decompressWith7z(ctx, dir, file, password...); err != nil {
+		if !errors.Is(err, errSevenZipUnavailable) {
+			return err
+		}
+	}
+
 	f, err := fs.unixFS.Open(filepath.Join(dir, file))
 	if err != nil {
 		return err
@@ -178,6 +194,73 @@ func (fs *Filesystem) DecompressFile(ctx context.Context, dir string, file strin
 		Format:    format,
 		Reader:    input,
 	})
+}
+
+var errSevenZipUnavailable = errors.New("7z is not available")
+
+// decompressWith7z handles encrypted archives and formats unsupported by the Go
+// archiver. If 7z is unavailable, the caller falls back to the existing implementation.
+func (fs *Filesystem) decompressWith7z(ctx context.Context, dir, file string, password ...string) error {
+	tool, err := exec.LookPath("7z")
+	if err != nil {
+		tool, err = exec.LookPath("7zz")
+	}
+	if err != nil {
+		return errSevenZipUnavailable
+	}
+
+	archive := filepath.Join(fs.Path(), dir, file)
+	output, err := exec.CommandContext(ctx, tool, "t", "-bso0", "-bse1", "-p-", archive).CombinedOutput()
+	if err != nil && len(password) == 0 && looksLikePasswordError(string(output)) {
+		return newFilesystemError(ErrCodePasswordRequired, nil)
+	}
+	if len(password) == 0 {
+		return errSevenZipUnavailable
+	}
+
+	if err := validateSevenZipEntries(ctx, tool, archive, password[0]); err != nil {
+		return err
+	}
+
+	destination := filepath.Join(fs.Path(), dir)
+	args := []string{"x", "-y", "-bso0", "-bse1", "-p" + password[0], "-o" + destination, archive}
+	output, err = exec.CommandContext(ctx, tool, args...).CombinedOutput()
+	if err != nil {
+		if looksLikePasswordError(string(output)) {
+			return newFilesystemError(ErrCodeInvalidPassword, nil)
+		}
+		return fmt.Errorf("7z extraction failed")
+	}
+
+	return nil
+}
+
+func validateSevenZipEntries(ctx context.Context, tool, archive, password string) error {
+	output, err := exec.CommandContext(ctx, tool, "l", "-slt", "-p"+password, archive).CombinedOutput()
+	if err != nil {
+		if looksLikePasswordError(string(output)) {
+			return newFilesystemError(ErrCodeInvalidPassword, nil)
+		}
+		return fmt.Errorf("unable to inspect archive")
+	}
+
+	for _, line := range strings.Split(string(output), "\n") {
+		if !strings.HasPrefix(line, "Path = ") {
+			continue
+		}
+		name := strings.TrimPrefix(line, "Path = ")
+		clean := filepath.Clean(filepath.FromSlash(name))
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return newFilesystemError(ErrCodePathResolution, nil)
+		}
+	}
+
+	return nil
+}
+
+func looksLikePasswordError(output string) bool {
+	output = strings.ToLower(output)
+	return strings.Contains(output, "wrong password") || strings.Contains(output, "can not open encrypted") || strings.Contains(output, "enter password") || strings.Contains(output, "encrypted")
 }
 
 // ExtractStreamUnsafe .

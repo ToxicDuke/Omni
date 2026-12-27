@@ -457,12 +457,17 @@ func postServerDecompressFiles(c *gin.Context) {
 	var data struct {
 		RootPath string `json:"root"`
 		File     string `json:"file"`
+		Password string `json:"password"`
 	}
 	if err := c.BindJSON(&data); err != nil {
 		return
 	}
 
 	s := middleware.ExtractServer(c)
+	if strings.Contains(data.File, "..") || filepath.IsAbs(data.File) || strings.Contains(data.RootPath, "..") {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Archive paths must stay inside the current directory."})
+		return
+	}
 	lg := middleware.ExtractLogger(c).WithFields(log.Fields{"root_path": data.RootPath, "file": data.File})
 	lg.Debug("checking if space is available for file decompression")
 	err := s.Filesystem().SpaceAvailableForDecompression(context.Background(), data.RootPath, data.File)
@@ -477,7 +482,15 @@ func postServerDecompressFiles(c *gin.Context) {
 	}
 
 	lg.Info("starting file decompression")
-	if err := s.Filesystem().DecompressFile(context.Background(), data.RootPath, data.File); err != nil {
+	if err := s.Filesystem().DecompressFile(context.Background(), data.RootPath, data.File, data.Password); err != nil {
+		if filesystem.IsErrorCode(err, filesystem.ErrCodePasswordRequired) {
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"status": "password_required"})
+			return
+		}
+		if filesystem.IsErrorCode(err, filesystem.ErrCodeInvalidPassword) {
+			c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{"status": "invalid_password"})
+			return
+		}
 		// If the file is busy for some reason just return a nicer error to the user since there is not
 		// much we specifically can do. They'll need to stop the running server process in order to overwrite
 		// a file like this.

@@ -19,6 +19,8 @@ const (
 	ErrCodePathResolution ErrorCode = "E_BADPATH"
 	ErrCodeDenylistFile   ErrorCode = "E_DENYLIST"
 	ErrCodeUnknownError   ErrorCode = "E_UNKNOWN"
+	ErrCodePasswordRequired ErrorCode = "E_PASSWORD_REQUIRED"
+	ErrCodeInvalidPassword  ErrorCode = "E_INVALID_PASSWORD"
 	ErrNotExist           ErrorCode = "E_NOTEXIST"
 )
 
@@ -72,6 +74,10 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("filesystem: server path [%s] resolves to a location outside the server root: %s", e.path, r)
 	case ErrNotExist:
 		return "filesystem: does not exist"
+	case ErrCodePasswordRequired:
+		return "filesystem: archive password required"
+	case ErrCodeInvalidPassword:
+		return "filesystem: invalid archive password"
 	case ErrCodeUnknownError:
 		fallthrough
 	default:
