@@ -457,7 +457,7 @@ func postServerDecompressFiles(c *gin.Context) {
 	var data struct {
 		RootPath string `json:"root"`
 		File     string `json:"file"`
-		Password string `json:"password"`
+		Password *string `json:"password"`
 	}
 	if err := c.BindJSON(&data); err != nil {
 		return
@@ -482,7 +482,11 @@ func postServerDecompressFiles(c *gin.Context) {
 	}
 
 	lg.Info("starting file decompression")
-	if err := s.Filesystem().DecompressFile(context.Background(), data.RootPath, data.File, data.Password); err != nil {
+	var password []string
+	if data.Password != nil {
+		password = append(password, *data.Password)
+	}
+	if err := s.Filesystem().DecompressFile(context.Background(), data.RootPath, data.File, password...); err != nil {
 		if filesystem.IsErrorCode(err, filesystem.ErrCodePasswordRequired) {
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"status": "password_required"})
 			return
