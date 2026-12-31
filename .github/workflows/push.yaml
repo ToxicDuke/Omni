@@ -22,7 +22,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
         with:
-          go-version: "1.25.13"
+          go-version: "1.26.12"
 
       - name: Scan dependencies and reachable code
         shell: bash
@@ -60,7 +60,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        go: ["1.25.13"]
+        go: ["1.26.12"]
         goos: [linux]
         goarch: [amd64, arm64]
     permissions:
