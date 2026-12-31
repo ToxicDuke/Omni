@@ -14,11 +14,13 @@ import (
 type Stat struct {
 	ufs.FileInfo
 	Mimetype string
+	Parent   string
 }
 
 func (s *Stat) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Name      string `json:"name"`
+		Parent    string `json:"parent,omitempty"`
 		Created   string `json:"created"`
 		Modified  string `json:"modified"`
 		Mode      string `json:"mode"`
@@ -30,6 +32,7 @@ func (s *Stat) MarshalJSON() ([]byte, error) {
 		Mime      string `json:"mime"`
 	}{
 		Name:     s.Name(),
+		Parent:   s.Parent,
 		Created:  s.CTime().Format(time.RFC3339),
 		Modified: s.ModTime().Format(time.RFC3339),
 		Mode:     s.Mode().String(),

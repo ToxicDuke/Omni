@@ -60,6 +60,27 @@ go build ./...
 go test ./...
 ```
 
+## Recursive file search
+
+The authenticated `POST /api/servers/{uuid}/files/search` extension accepts a
+JSON object with an absolute server-relative `directory`, a literal `query`
+of 3–255 characters and an optional `cursor`. Matching ignores case and uses
+the name, or the full path if the query contains `/`. The search includes
+hidden entries and never descends through symlinks.
+
+Each response contains `files` with the usual listing metadata plus `parent`,
+a nullable `cursor`, and `incomplete`. Pages follow breadth-first order, with
+directories first inside each folder. Continue with the same parameters and
+the returned cursor while it is non-null, even after an empty page. Each call
+collects up to 200 matches with a two-second work budget. An inaccessible or
+unrepresentable entry or a full 2 MiB directory queue sets `incomplete`.
+
+Cursors are single-use, expire after two minutes, and may be evicted when the
+node holds 24 pending searches. On HTTP 409, discard earlier pages and start
+over. This also applies when the starting directory or a partially scanned
+folder changes between calls. Concurrent requests are limited to one search
+per server and four per node, with HTTP 429 on saturation.
+
 ## Docker
 
 The `develop` image is published for both amd64 and arm64 nodes. Existing
