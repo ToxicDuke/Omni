@@ -163,9 +163,8 @@ func (h *Handler) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 }
 
 func setstatMode(request *sftp.Request) (os.FileMode, error) {
-	// pkg/sftp allocates the client-provided extended attribute count before
-	// validating the remaining packet length. Reject it before parsing to avoid
-	// allowing a small packet to request an effectively unbounded allocation.
+	// SETSTAT and FSETSTAT carry the attribute mask in Flags. AttrFlags()
+	// omits the extended bit, which we reject before decoding any attributes.
 	if request.Flags&sftpAttributeExtended != 0 {
 		return 0, sftp.ErrSSHFxBadMessage
 	}

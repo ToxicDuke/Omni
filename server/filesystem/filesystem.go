@@ -27,6 +27,7 @@ type Filesystem struct {
 	mu                sync.RWMutex
 	lastLookupTime    *usageLookupTime
 	lookupInProgress  atomic.Bool
+	searchLock        sync.Mutex
 	diskCheckInterval time.Duration
 	denylist          *ignore.GitIgnore
 
@@ -401,6 +402,11 @@ func (fs *Filesystem) Copy(p string) error {
 // TruncateRootDirectory removes _all_ files and directories from a server's
 // data directory and resets the used disk space to zero.
 func (fs *Filesystem) TruncateRootDirectory() error {
+	// A search must not observe two different roots on the same page.
+	fs.searchLock.Lock()
+	defer fs.searchLock.Unlock()
+	fs.invalidateSearchCursors()
+
 	if err := os.RemoveAll(fs.Path()); err != nil {
 		return err
 	}

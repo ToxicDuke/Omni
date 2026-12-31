@@ -85,6 +85,31 @@ func getServerListDirectory(c *gin.Context) {
 	}
 }
 
+func postServerFileSearch(c *gin.Context) {
+	var req filesystem.SearchRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid file search request."})
+		return
+	}
+
+	page, err := ExtractServer(c).Filesystem().Search(c.Request.Context(), req)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, page)
+	case errors.Is(err, filesystem.ErrSearchInvalid):
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, filesystem.ErrSearchExpired):
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, filesystem.ErrSearchBusy):
+		c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+	case errors.Is(err, filesystem.ErrSearchDirectory):
+		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	default:
+		middleware.CaptureAndAbort(c, err)
+	}
+}
+
 type renameFile struct {
 	To   string `json:"to"`
 	From string `json:"from"`

@@ -1,6 +1,7 @@
 package sftp
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/apex/log"
 	pkgsftp "github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/pterodactyl/wings/server"
 )
@@ -141,6 +143,42 @@ func TestWriterForwardsWritesWhenServerIsAvailable(t *testing.T) {
 	}
 }
 
+type setstatRecorder struct {
+	request *pkgsftp.Request
+}
+
+func (r *setstatRecorder) Filecmd(request *pkgsftp.Request) error {
+	r.request = request
+	return nil
+}
+
+// pkg/sftp derives the private mask used by Attributes() during packet
+// decoding. Setting Request.Flags on a synthetic request cannot populate it.
+func decodeSetstat(t *testing.T, flags uint32, attrs []byte) *pkgsftp.Request {
+	t.Helper()
+	packet := ssh.Marshal(struct {
+		ID    uint32 `sshtype:"9"` // SSH_FXP_SETSTAT
+		Path  string
+		Flags uint32
+		Attrs []byte `ssh:"rest"`
+	}{1, "/test", flags, attrs})
+	frame := binary.BigEndian.AppendUint32(nil, uint32(len(packet)))
+	conn := struct {
+		io.ReadCloser
+		io.Writer
+	}{io.NopCloser(bytes.NewReader(append(frame, packet...))), io.Discard}
+
+	var recorder setstatRecorder
+	rs := pkgsftp.NewRequestServer(conn, pkgsftp.Handlers{FileCmd: &recorder})
+	if err := rs.Serve(); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if recorder.request == nil || recorder.request.Method != "Setstat" || recorder.request.Flags != flags {
+		t.Fatal("expected a decoded SETSTAT request with the original attribute flags")
+	}
+	return recorder.request
+}
+
 func TestHandlerRejectsMalformedSetstatAttributes(t *testing.T) {
 	srv, err := server.New(nil)
 	if err != nil {
@@ -151,18 +189,17 @@ func TestHandlerRejectsMalformedSetstatAttributes(t *testing.T) {
 		permissions: []string{PermissionFileUpdate},
 		logger:      log.WithField("test", t.Name()),
 	}
-	request := pkgsftp.NewRequest("Setstat", "/")
-	request.Flags = 1 // SSH_FILEXFER_ATTR_SIZE
+	request := decodeSetstat(t, 1, nil) // SSH_FILEXFER_ATTR_SIZE
 
 	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxBadMessage) {
 		t.Fatalf("expected bad message, got %v", err)
 	}
 
-	request.Flags = sftpAttributeExtended
-	request.Attrs = make([]byte, 4)
-	binary.BigEndian.PutUint32(request.Attrs, ^uint32(0))
-	if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxBadMessage) {
-		t.Fatalf("expected extended attributes to be rejected, got %v", err)
+	for _, count := range []uint32{^uint32(0), 0} {
+		request = decodeSetstat(t, sftpAttributeExtended, binary.BigEndian.AppendUint32(nil, count))
+		if err := h.Filecmd(request); !errors.Is(err, pkgsftp.ErrSSHFxBadMessage) {
+			t.Fatalf("expected extended attributes (count %d) to be rejected, got %v", count, err)
+		}
 	}
 }
 
@@ -179,10 +216,7 @@ func TestSetstatMode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			request := pkgsftp.NewRequest("Setstat", "/test")
-			request.Flags = 4 // SSH_FILEXFER_ATTR_PERMISSIONS
-			request.Attrs = make([]byte, 4)
-			binary.BigEndian.PutUint32(request.Attrs, tt.mode)
+			request := decodeSetstat(t, 4, binary.BigEndian.AppendUint32(nil, tt.mode)) // SSH_FILEXFER_ATTR_PERMISSIONS
 
 			mode, err := setstatMode(request)
 			if err != nil {
